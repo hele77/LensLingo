@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LensLingo</string>
+    <string name="app_slogan">实时 AR 翻译，旅途无障碍</string>
+
+    <!-- 权限相关 -->
+    <string name="permission_camera_title">需要相机权限</string>
+    <string name="permission_camera_desc">LensLingo 需要访问相机才能识别并翻译画面中的英文文字。</string>
+    <string name="permission_go_to_settings">前往设置</string>
+    <string name="permission_denied_hint">您已拒绝相机权限。请前往系统设置 → 应用 → LensLingo → 权限 → 开启相机。</string>
+
+    <!-- 主界面 -->
+    <string name="btn_capture">截图</string>
+    <string name="btn_pause">暂停</string>
+    <string name="btn_resume">继续</string>
+    <string name="btn_flash_on">开灯</string>
+    <string name="btn_flash_off">关灯</string>
+    <string name="btn_settings">设置</string>
+
+    <!-- 状态提示 -->
+    <string name="status_offline_mode">离线模式</string>
+    <string name="status_online_mode">在线增强</string>
+    <string name="status_low_light">光线不足，建议开启手电筒</string>
+    <string name="status_no_text">画面中未检测到英文</string>
+    <string name="status_initializing">正在初始化…</string>
+    <string name="status_download_model">正在下载离线翻译包…</string>
+    <string name="status_model_ready">翻译模型已就绪</string>
+
+    <!-- 截图 -->
+    <string name="screenshot_saved">截图已保存到相册</string>
+    <string name="screenshot_failed">截图保存失败</string>
+
+    <!-- 语言包管理 -->
+    <string name="lang_pack_title">语言包管理</string>
+    <string name="lang_pack_en_zh">英文 → 中文（简体）</string>
+    <string name="lang_pack_download">下载</string>
+    <string name="lang_pack_delete">删除</string>
+    <string name="lang_pack_downloaded">已下载</string>
+    <string name="lang_pack_size_hint">约 30 MB，建议在 Wi-Fi 下下载</string>
+    <string name="lang_pack_update_available">有新版本可用</string>
+
+    <!-- 设置 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_language_pack">语言包管理</string>
+    <string name="settings_about">关于 LensLingo</string>
+    <string name="settings_privacy">隐私政策</string>
+    <string name="settings_version">版本</string>
+
+    <!-- 关于 -->
+    <string name="about_title">关于 LensLingo</string>
+    <string name="about_desc">LensLingo 是一款专为出境旅行者设计的 AR 实时翻译相机应用。\n开镜即用，无需联网，翻译结果叠加在原文位置，让旅途阅读像母语一样流畅。</string>
+
+    <!-- 错误信息 -->
+    <string name="error_camera_open_failed">相机启动失败，请重试</string>
+    <string name="error_ocr_failed">文字识别出错</string>
+    <string name="error_translation_failed">翻译失败，请稍后重试</string>
+    <string name="error_model_download_failed">语言包下载失败，请检查网络</string>
+</resources>

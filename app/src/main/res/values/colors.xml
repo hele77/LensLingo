@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 品牌主色 - 深邃海蓝（旅行感） -->
+    <color name="brand_primary">#1565C0</color>
+    <color name="brand_primary_dark">#0D47A1</color>
+    <color name="brand_primary_light">#42A5F5</color>
+
+    <!-- 强调色 - 琥珀橙（呼叫动作） -->
+    <color name="brand_accent">#FF8F00</color>
+    <color name="brand_accent_dark">#E65100</color>
+
+    <!-- AR 叠加颜色 -->
+    <color name="ar_overlay_text">#FFFFFF</color>
+    <color name="ar_overlay_bg_default">#CC1565C0</color>
+    <!-- 80% 不透明度蓝色 -->
+    <color name="ar_overlay_bg_warm">#CC8D6E63</color>
+    <!-- 暖色背景场景 -->
+    <color name="ar_overlay_bg_dark">#CC212121</color>
+    <!-- 深色背景场景 -->
+
+    <!-- 离线模式指示 -->
+    <color name="status_offline">#FF6F00</color>
+    <color name="status_online">#1B5E20</color>
+
+    <!-- 功能按钮 -->
+    <color name="btn_capture_bg">#FFFFFFFF</color>
+    <color name="btn_capture_border">#FF1565C0</color>
+    <color name="btn_icon_tint">#FFFFFFFF</color>
+    <color name="btn_panel_bg">#99000000</color>
+    <!-- 半透明控制面板 -->
+
+    <!-- 通用 -->
+    <color name="surface_dark">#FF121212</color>
+    <color name="surface_medium">#FF1E1E1E</color>
+    <color name="text_primary_light">#FFFFFFFF</color>
+    <color name="text_secondary_light">#CCFFFFFF</color>
+    <color name="text_hint_light">#80FFFFFF</color>
+    <color name="divider_light">#33FFFFFF</color>
+    <color name="ripple_light">#33FFFFFF</color>
+
+    <!-- 状态栏 -->
+    <color name="ic_launcher_background">#1565C0</color>
+</resources>

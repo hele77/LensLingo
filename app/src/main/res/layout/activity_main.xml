@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主界面：全屏相机预览 + AR 叠加 + 控制按钮 -->
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/surface_dark">
+
+    <!-- 相机预览层 -->
+    <androidx.camera.view.PreviewView
+        android:id="@+id/preview_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:scaleType="fillCenter" />
+
+    <!-- AR 翻译叠加层（覆盖在预览上方） -->
+    <com.lenslingo.app.ar.ArOverlayView
+        android:id="@+id/ar_overlay_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- 权限提示容器（默认隐藏） -->
+    <FrameLayout
+        android:id="@+id/permission_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- 顶部状态栏 -->
+    <LinearLayout
+        android:id="@+id/top_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="48dp"
+        android:paddingBottom="12dp"
+        android:background="@drawable/bg_gradient_top"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <!-- App Logo / 名称 -->
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/app_name"
+            android:textColor="@color/text_primary_light"
+            android:textSize="20sp"
+            android:fontFamily="sans-serif-medium"
+            android:textStyle="bold" />
+
+        <!-- 网络状态指示胶囊 -->
+        <TextView
+            android:id="@+id/tv_network_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/status_offline_mode"
+            android:textColor="@color/text_primary_light"
+            android:textSize="12sp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:background="@drawable/bg_status_offline"
+            android:layout_marginEnd="8dp" />
+
+        <!-- 设置按钮 -->
+        <ImageButton
+            android:id="@+id/btn_settings"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:src="@drawable/ic_settings"
+            android:tint="@color/btn_icon_tint"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/btn_settings" />
+
+    </LinearLayout>
+
+    <!-- 底部控制栏 -->
+    <LinearLayout
+        android:id="@+id/bottom_controls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:paddingTop="16dp"
+        android:paddingBottom="32dp"
+        android:background="@drawable/bg_gradient_bottom"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <!-- 手电筒按钮 -->
+        <ImageButton
+            android:id="@+id/btn_torch"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:src="@drawable/ic_flash_off"
+            android:tint="@color/btn_icon_tint"
+            android:background="@drawable/bg_control_btn"
+            android:contentDescription="@string/btn_flash_off"
+            android:layout_marginEnd="16dp" />
+
+        <!-- 暂停/继续按钮 -->
+        <ImageButton
+            android:id="@+id/btn_pause_resume"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:src="@drawable/ic_pause"
+            android:tint="@color/btn_icon_tint"
+            android:background="@drawable/bg_control_btn"
+            android:contentDescription="@string/btn_pause"
+            android:layout_marginEnd="16dp" />
+
+        <!-- 截图按钮（主操作，更大） -->
+        <ImageButton
+            android:id="@+id/btn_capture"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:src="@drawable/ic_camera_shutter"
+            android:tint="@color/brand_primary"
+            android:background="@drawable/bg_capture_btn"
+            android:contentDescription="@string/btn_capture"
+            android:layout_marginEnd="16dp" />
+
+        <!-- 占位对称 -->
+        <View
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:layout_marginEnd="16dp" />
+
+        <View
+            android:layout_width="52dp"
+            android:layout_height="52dp" />
+
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

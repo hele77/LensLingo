@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App 图标前景：镜头 + 翻译符号 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 相机镜头外圈 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,28C39.64,28 28,39.64 28,54C28,68.36 39.64,80 54,80C68.36,80 80,68.36 80,54C80,39.64 68.36,28 54,28zM54,72C43.86,72 36,64.14 36,54C36,43.86 43.86,36 54,36C64.14,36 72,43.86 72,54C72,64.14 64.14,72 54,72z"/>
+
+    <!-- 镜头内圈 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,42C46.28,42 40,48.28 40,56C40,63.72 46.28,70 54,70C61.72,70 68,63.72 68,56C68,48.28 61.72,42 54,42zM54,62C49.58,62 46,58.42 46,54C46,49.58 49.58,46 54,46C58.42,46 62,49.58 62,54C62,58.42 58.42,62 54,62z"/>
+
+</vector>
