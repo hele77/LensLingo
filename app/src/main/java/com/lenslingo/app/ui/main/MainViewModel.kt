@@ -15,6 +15,7 @@ import com.lenslingo.app.translate.TranslationEngine
 import com.lenslingo.app.util.NetworkUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,10 @@ import kotlinx.coroutines.withContext
 /**
  * 主界面 ViewModel
  * 协调 OCR、翻译、AR 叠加的完整数据流
+ *
+ * 修复内容：
+ * - 翻译结果持久化：空帧不立即清除，保留最近结果至少 MIN_DISPLAY_DURATION_MS
+ * - 解决翻译文字一闪而过的问题
  */
 class MainViewModel : ViewModel() {
 
@@ -38,7 +43,6 @@ class MainViewModel : ViewModel() {
         val modelDownloadState: ModelDownloadState = ModelDownloadState.NotDownloaded,
         val statusMessage: String? = null,
         val showLowLightWarning: Boolean = false,
-        // 携带图像尺寸，供 ArOverlayView 做精准坐标映射
         val imageWidth: Int = 0,
         val imageHeight: Int = 0
     )
@@ -57,6 +61,16 @@ class MainViewModel : ViewModel() {
 
     // 防抖：避免同一时刻多帧同时处理
     private var isProcessing = false
+
+    // ========== 翻译显示持久化 ==========
+    // 最近一次有翻译结果的时间戳
+    private var lastTranslationTimestamp: Long = 0L
+    // 最近一次有效的翻译结果（用于空帧时保持显示）
+    private var lastValidResults: List<TranslationResult> = emptyList()
+    private var lastValidImageWidth: Int = 0
+    private var lastValidImageHeight: Int = 0
+    // 最小显示时长：检测到文字后，至少保留 1.5 秒
+    private val MIN_DISPLAY_DURATION_MS = 1500L
 
     /**
      * 初始化引擎（在 Activity 创建后调用，传入 Context）
@@ -107,24 +121,26 @@ class MainViewModel : ViewModel() {
         currentAnalysisJob?.cancel()
         currentAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
             try {
-                // 1. OCR 识别（返回含坐标系信息的 OcrResult）
+                // 1. OCR 识别
                 val ocrResult: OcrResult = ocrEngine?.recognizeText(imageProxy)
                     ?: OcrResult(emptyList(), 0, 0, 0)
 
                 if (ocrResult.blocks.isEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        _uiState.update {
-                            it.copy(translationResults = emptyList(), statusMessage = null)
-                        }
-                    }
+                    // 空帧：不立即清除，检查是否超过最小显示时长
+                    handleEmptyFrame()
                     return@launch
                 }
 
-                // 2. 翻译（并发翻译所有文字块）
+                // 2. 翻译
                 val translationResults = translateBlocks(ocrResult.blocks)
 
-                // 3. 更新 UI 状态（携带图像尺寸）
+                // 3. 更新状态（保存有效结果 + 时间戳）
                 withContext(Dispatchers.Main) {
+                    lastValidResults = translationResults
+                    lastValidImageWidth = ocrResult.imageWidth
+                    lastValidImageHeight = ocrResult.imageHeight
+                    lastTranslationTimestamp = System.currentTimeMillis()
+
                     _uiState.update {
                         it.copy(
                             translationResults = translationResults,
@@ -138,6 +154,37 @@ class MainViewModel : ViewModel() {
                 Log.e(TAG, "Frame processing error: ${e.message}")
             } finally {
                 isProcessing = false
+            }
+        }
+    }
+
+    /**
+     * 空帧处理：保留最近翻译结果至少 MIN_DISPLAY_DURATION_MS
+     */
+    private suspend fun handleEmptyFrame() {
+        val elapsed = System.currentTimeMillis() - lastTranslationTimestamp
+        if (elapsed < MIN_DISPLAY_DURATION_MS && lastValidResults.isNotEmpty()) {
+            // 仍在显示保护期内，保持上次结果
+            withContext(Dispatchers.Main) {
+                _uiState.update {
+                    it.copy(
+                        translationResults = lastValidResults,
+                        imageWidth = lastValidImageWidth,
+                        imageHeight = lastValidImageHeight,
+                        statusMessage = null
+                    )
+                }
+            }
+        } else {
+            // 超过保护期，安全清除
+            withContext(Dispatchers.Main) {
+                lastValidResults = emptyList()
+                _uiState.update {
+                    it.copy(
+                        translationResults = emptyList(),
+                        statusMessage = null
+                    )
+                }
             }
         }
     }
@@ -158,7 +205,7 @@ class MainViewModel : ViewModel() {
         return textBlocks.mapNotNull { block ->
             try {
                 val translated = engine.translate(block.text)
-                // 仅在有实际翻译结果时保留（过滤掉返回原文的情况）
+                // 仅在有实际翻译结果时保留
                 if (translated.isNotBlank() && translated != block.text) {
                     TranslationResult(
                         originalBlock = block,
@@ -166,7 +213,6 @@ class MainViewModel : ViewModel() {
                         isOffline = engine.isReady()
                     )
                 } else if (engine.isReady()) {
-                    // 模型已就绪但翻译结果与原文相同（可能本身就是中文或混合文本）
                     TranslationResult(
                         originalBlock = block,
                         translatedText = translated,

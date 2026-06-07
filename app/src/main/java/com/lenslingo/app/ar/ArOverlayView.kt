@@ -4,25 +4,24 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.TextPaint
 import android.util.AttributeSet
 import android.util.Log
 import android.view.View
 import androidx.core.graphics.ColorUtils
 import com.lenslingo.app.data.TranslationResult
+import com.lenslingo.app.util.TextLayoutUtil
 
 /**
  * AR 翻译叠加层
  * 基于 Canvas 自定义 View，覆盖在 CameraX PreviewView 上方
  *
- * 坐标系修正说明：
- * ML Kit OCR 坐标基于"旋转后正立图像"，但 PreviewView 在竖屏时
- * 显示的是旋转后的画面，因此二者坐标系是一致的。
- * 关键：PreviewView 通常使用 FILL_CENTER 或 FIT_CENTER 缩放，
- * 需要根据 PreviewView 的实际显示区域（可能有黑边）做偏移修正。
+ * 修复内容：
+ * - 多行文字渲染：支持 \n 换行 + 自动换行，避免长文本压缩成单行小字
+ * - 垂直居中分布：多行文字在 bounding box 内均匀排列
  */
 class ArOverlayView @JvmOverloads constructor(
     context: Context,
@@ -38,7 +37,7 @@ class ArOverlayView @JvmOverloads constructor(
     private var imageHeight: Int = 0
 
     // 文字绘制 Paint
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
@@ -49,7 +48,6 @@ class ArOverlayView @JvmOverloads constructor(
     }
 
     private val overlayRect = RectF()
-    private val mappedRect = RectF()
 
     /**
      * 更新翻译结果
@@ -96,24 +94,19 @@ class ArOverlayView @JvmOverloads constructor(
 
     /**
      * 将归一化的 OCR BoundingBox 映射到 View 坐标系
-     *
-     * PreviewView 默认使用 FILL_CENTER（填满View，等比缩放，超出裁剪）
-     * 需要计算实际缩放比和偏移量
+     * internal 可见性以便单元测试
      */
-    private fun mapBoundingBox(bbox: RectF, viewWidth: Float, viewHeight: Float): RectF {
+    internal fun mapBoundingBox(bbox: RectF, viewWidth: Float, viewHeight: Float): RectF {
         val imgW = if (imageWidth > 0) imageWidth.toFloat() else viewWidth
         val imgH = if (imageHeight > 0) imageHeight.toFloat() else viewHeight
 
-        // 计算 FILL_CENTER 缩放比（以填满 view 为准）
         val scaleX = viewWidth / imgW
         val scaleY = viewHeight / imgH
-        val scale = maxOf(scaleX, scaleY)  // FILL_CENTER 取大值
+        val scale = maxOf(scaleX, scaleY)
 
-        // 缩放后图像在 view 中的实际尺寸
         val scaledW = imgW * scale
         val scaledH = imgH * scale
 
-        // 居中偏移（可能超出 view 边界，负值表示裁剪）
         val offsetX = (viewWidth - scaledW) / 2f
         val offsetY = (viewHeight - scaledH) / 2f
 
@@ -136,7 +129,6 @@ class ArOverlayView @JvmOverloads constructor(
 
         if (translatedText.isBlank()) return
 
-        // 映射到 View 坐标系
         val mapped = mapBoundingBox(bbox, viewWidth, viewHeight)
 
         val left = mapped.left
@@ -148,16 +140,15 @@ class ArOverlayView @JvmOverloads constructor(
 
         if (boxWidth < MIN_BOX_SIZE || boxHeight < MIN_BOX_SIZE) return
 
-        // 裁剪到 View 范围内（防止绘制超出）
+        // 裁剪到 View 范围内
         val clippedLeft = left.coerceIn(0f, viewWidth)
         val clippedTop = top.coerceIn(0f, viewHeight)
         val clippedRight = right.coerceIn(0f, viewWidth)
         val clippedBottom = bottom.coerceIn(0f, viewHeight)
         if (clippedRight - clippedLeft < MIN_BOX_SIZE) return
 
-        // 字体大小：根据 box 高度自适应
-        val fontSize = (boxHeight * FONT_SIZE_RATIO).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
-        textPaint.textSize = fontSize
+        val clippedWidth = clippedRight - clippedLeft
+        val clippedHeight = clippedBottom - clippedTop
 
         // 背景色
         val bgColor = sampleBackgroundColor(clippedLeft, clippedTop, clippedRight, clippedBottom, viewWidth, viewHeight)
@@ -172,63 +163,91 @@ class ArOverlayView @JvmOverloads constructor(
             clippedRight + PADDING,
             clippedBottom + PADDING
         )
-        val cornerRadius = (boxHeight * 0.15f).coerceIn(4f, 12f)
+        val cornerRadius = (clippedHeight * 0.15f).coerceIn(4f, 12f)
         canvas.drawRoundRect(overlayRect, cornerRadius, cornerRadius, overlayPaint)
 
-        // 绘制翻译文字
+        // 绘制多行翻译文字
         textPaint.color = textColor
-        drawFittedText(
+        drawMultiLineText(
             canvas = canvas,
             text = translatedText,
-            centerX = (clippedLeft + clippedRight) / 2f,
-            centerY = (clippedTop + clippedBottom) / 2f,
-            maxWidth = (clippedRight - clippedLeft) - PADDING * 2,
-            boxHeight = clippedBottom - clippedTop,
-            fontSize = fontSize
+            boxLeft = clippedLeft,
+            boxTop = clippedTop,
+            boxWidth = clippedWidth,
+            boxHeight = clippedHeight
         )
     }
 
-    private fun drawFittedText(
+    /**
+     * 多行文字绘制：支持换行 + 自动折行 + 字号自适应
+     */
+    private fun drawMultiLineText(
         canvas: Canvas,
         text: String,
-        centerX: Float,
-        centerY: Float,
-        maxWidth: Float,
-        boxHeight: Float,
-        fontSize: Float
+        boxLeft: Float,
+        boxTop: Float,
+        boxWidth: Float,
+        boxHeight: Float
     ) {
-        var currentFontSize = fontSize
-        textPaint.textSize = currentFontSize
+        if (boxWidth <= 0 || boxHeight <= 0) return
 
-        val textWidth = textPaint.measureText(text)
-        var adjustedText = text
+        val maxTextWidth = boxWidth - PADDING * 2
+        val maxTextHeight = boxHeight - PADDING * 2
 
-        if (textWidth > maxWidth && maxWidth > 0) {
-            currentFontSize = (currentFontSize * maxWidth / textWidth).coerceAtLeast(MIN_FONT_SIZE)
-            textPaint.textSize = currentFontSize
+        // 1. 先按原始换行符拆分
+        val rawLines = text.split("\n")
 
-            if (textPaint.measureText(text) > maxWidth) {
-                adjustedText = truncateText(text, maxWidth)
+        // 2. 计算合适的字号（从最大开始尝试，直到所有行都能放下）
+        var fontSize = (boxHeight * FONT_SIZE_RATIO).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
+        textPaint.textSize = fontSize
+
+        var wrappedLines: List<String>
+        var lineHeight: Float
+        var totalTextHeight: Float
+
+        // 逐步缩小字号，直到文字能放进 box
+        while (fontSize >= MIN_FONT_SIZE) {
+            textPaint.textSize = fontSize
+            val fm = textPaint.fontMetrics
+            lineHeight = fm.descent - fm.ascent + LINE_SPACING_EXTRA
+
+            // 对每一行做自动折行（使用 TextLayoutUtil）
+            wrappedLines = rawLines.flatMap { line ->
+                TextLayoutUtil.wrapLineToWidth(line, maxTextWidth, textPaint)
             }
+
+            totalTextHeight = wrappedLines.size * lineHeight
+
+            if (totalTextHeight <= maxTextHeight && wrappedLines.all { textPaint.measureText(it) <= maxTextWidth }) {
+                // 找到了合适的字号
+                break
+            }
+
+            fontSize -= 1f
         }
 
-        val fontMetrics = textPaint.fontMetrics
-        val baseline = centerY - (fontMetrics.top + fontMetrics.bottom) / 2f
-        canvas.drawText(adjustedText, centerX, baseline, textPaint)
-    }
-
-    private fun truncateText(text: String, maxWidth: Float): String {
-        val ellipsis = "…"
-        val ellipsisWidth = textPaint.measureText(ellipsis)
-        val availableWidth = maxWidth - ellipsisWidth
-
-        for (i in text.indices.reversed()) {
-            val sub = text.substring(0, i)
-            if (textPaint.measureText(sub) <= availableWidth) {
-                return sub + ellipsis
-            }
+        if (fontSize < MIN_FONT_SIZE) {
+            fontSize = MIN_FONT_SIZE
+            textPaint.textSize = fontSize
         }
-        return ellipsis
+
+        // 重新计算最终参数
+        val fm = textPaint.fontMetrics
+        val lineHeight = fm.descent - fm.ascent + LINE_SPACING_EXTRA
+        val wrappedLines = rawLines.flatMap { line ->
+            TextLayoutUtil.wrapLineToWidth(line, maxTextWidth, textPaint)
+        }
+        val totalTextHeight = wrappedLines.size * lineHeight
+
+        // 垂直居中起始 Y
+        val centerX = boxLeft + boxWidth / 2f
+        val startY = boxTop + (boxHeight - totalTextHeight) / 2f - fm.ascent
+
+        // 逐行绘制
+        wrappedLines.forEachIndexed { index, line ->
+            val lineY = startY + index * lineHeight
+            canvas.drawText(line, centerX, lineY, textPaint)
+        }
     }
 
     private fun sampleBackgroundColor(
@@ -287,6 +306,7 @@ class ArOverlayView @JvmOverloads constructor(
         private const val MIN_BOX_SIZE = 20f
         private const val PADDING = 4f
         private const val OVERLAY_ALPHA = 0xCC
+        private const val LINE_SPACING_EXTRA = 2f  // 行间距额外像素
         private val DEFAULT_OVERLAY_COLOR = ColorUtils.setAlphaComponent(
             Color.parseColor("#1565C0"), 0xCC
         )

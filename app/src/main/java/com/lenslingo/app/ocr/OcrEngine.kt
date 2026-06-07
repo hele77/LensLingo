@@ -70,7 +70,7 @@ class OcrEngine {
         }
     }
 
-    private fun parseTextBlocks(
+    internal fun parseTextBlocks(
         visionText: Text,
         imageWidth: Float,
         imageHeight: Float
@@ -86,12 +86,8 @@ class OcrEngine {
 
             val boundingBox = block.boundingBox ?: continue
 
-            // ========== 核心过滤逻辑（按渲染高度，非字符数）==========
-            // 图像内原始高度小于阈值时不翻译（太小看不清，拉近了字大了再翻）
-            // MIN_HEIGHT_PX = 24px：对 1080p 竖屏（imageHeight=1920）约占 1.25%
-            // 这意味着只有当相机对准后文字在屏幕上看起来足够大时才会翻译
+            // 核心过滤逻辑：按渲染高度过滤小字
             if (boundingBox.height() < MIN_HEIGHT_PX) continue
-            // =========================================================
 
             val normalizedRect = RectF(
                 boundingBox.left / imageWidth,
@@ -119,8 +115,7 @@ class OcrEngine {
 
     companion object {
         // 最小渲染高度阈值：文字在图像中原始高度小于此值时不翻译
-        // 用户需求：拉近了字大了再翻，避免小字翻译出来看不清
-        private const val MIN_HEIGHT_PX = 24
+        internal const val MIN_HEIGHT_PX = 24
         private const val TAG = "OcrEngine"
     }
 }
