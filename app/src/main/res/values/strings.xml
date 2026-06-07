@@ -55,4 +55,5 @@
     <string name="error_ocr_failed">文字识别出错</string>
     <string name="error_translation_failed">翻译失败，请稍后重试</string>
     <string name="error_model_download_failed">语言包下载失败，请检查网络</string>
+    <string name="error_no_network">请先连接网络再下载翻译包</string>
 </resources>

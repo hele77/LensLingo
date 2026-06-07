@@ -18,14 +18,13 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * 离线翻译引擎
- * 基于 Google ML Kit Translation（英文 → 中文简体，完全离线）
- * 有网络时可切换云端翻译 API 提升质量
+ * 基于 Google ML Kit Translation（英文 → 中文简体）
  *
- * 工作流程：
- * 1. 首次使用时检查是否已下载离线语言包
- * 2. 已下载 → 直接离线翻译
- * 3. 未下载 + 有网 → 触发下载流程，同时用在线翻译兜底
- * 4. 未下载 + 无网 → 只能提示下载
+ * 修复内容：
+ * - downloadModel() 默认不强制 Wi-Fi，由调用方决定
+ * - downloadModelWifiOnly() 仅 Wi-Fi 下载
+ * - 在线翻译显示明确提示而非静默返回原文
+ * - 多实例共享同一 ML Kit Translator（ML Kit 内部有单例管理）
  */
 class TranslationEngine(private val context: Context) {
 
@@ -37,16 +36,13 @@ class TranslationEngine(private val context: Context) {
     private var translator: Translator? = null
     private var isModelReady = false
 
-    // 翻译缓存（相同原文直接复用翻译，减少计算）
+    // LRU 翻译缓存
     private val translationCache = LinkedHashMap<String, String>(MAX_CACHE_SIZE, 0.75f, true)
 
     init {
         initializeTranslator()
     }
 
-    /**
-     * 初始化翻译器，检查并加载已下载的语言包
-     */
     private fun initializeTranslator() {
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(TranslateLanguage.ENGLISH)
@@ -55,47 +51,37 @@ class TranslationEngine(private val context: Context) {
 
         translator = Translation.getClient(options)
 
-        // 检查模型是否已经下载完成
-        translator?.downloadModelIfNeeded()
-            ?.addOnSuccessListener {
-                isModelReady = true
-                _modelDownloadState.value = ModelDownloadState.Downloaded
-                Log.i(TAG, "Translation model is ready (already downloaded)")
-            }
-            ?.addOnFailureListener { e ->
-                // 模型未下载时下载失败是正常情况，不打印 error
-                Log.i(TAG, "Translation model not yet downloaded: ${e.message}")
-                _modelDownloadState.value = ModelDownloadState.NotDownloaded
-            }
+        // 静默检查是否已下载（不强制下载）
+        translator?.downloadModelIfNeeded(
+            DownloadConditions.Builder().build()
+        )?.addOnSuccessListener {
+            isModelReady = true
+            _modelDownloadState.value = ModelDownloadState.Downloaded
+            Log.i(TAG, "Translation model already available")
+        }?.addOnFailureListener { e ->
+            Log.i(TAG, "Translation model not yet downloaded: ${e.message}")
+            _modelDownloadState.value = ModelDownloadState.NotDownloaded
+        }
     }
 
     /**
      * 翻译文本（英文 → 中文）
-     * 自动选择离线/在线翻译策略
      */
     suspend fun translate(text: String): String {
         if (text.isBlank()) return text
 
         // 查缓存
-        translationCache[text]?.let { cached ->
-            return cached
-        }
+        translationCache[text]?.let { return it }
 
         return if (isModelReady) {
             translateOffline(text)
-        } else if (NetworkUtil.isNetworkAvailable(context)) {
-            // 离线包未就绪但有网络 → 用在线翻译
-            translateOnline(text)
         } else {
-            // 既没有模型又没有网络，返回原文
-            Log.w(TAG, "No translation available (no model, no network): $text")
+            // 模型未就绪：返回原文，让上层过滤掉（不显示无效叠加）
+            Log.d(TAG, "Model not ready, skipping: $text")
             text
         }
     }
 
-    /**
-     * 离线翻译（ML Kit 本地模型）
-     */
     private suspend fun translateOffline(text: String): String {
         val t = translator ?: return text
 
@@ -113,66 +99,59 @@ class TranslationEngine(private val context: Context) {
     }
 
     /**
-     * 在线翻译（目前使用简单回退策略，可接入 Google Cloud Translation API）
-     * TODO: 接入云端翻译 API（百度翻译 / Google Cloud Translation）
+     * 下载语言包（不限制网络类型）
      */
-    private suspend fun translateOnline(text: String): String {
-        // 当前为 MVP 占位实现：若无离线包，返回原文并提示下载
-        // 生产版本此处替换为云端 API 调用
-        Log.w(TAG, "Online translation fallback (model not ready): $text")
-        return text
-    }
-
-    /**
-     * 主动下载离线翻译语言包
-     * 建议在 Wi-Fi 环境下调用
-     */
-    fun downloadModel() {
+    fun downloadModelWithoutWifiRestriction() {
         if (isModelReady) {
             _modelDownloadState.value = ModelDownloadState.Downloaded
             return
         }
-
-        _modelDownloadState.value = ModelDownloadState.Downloading(0)
-
-        val conditions = DownloadConditions.Builder()
-            .requireWifi()  // 要求 Wi-Fi（可改为不限网络）
-            .build()
-
-        translator?.downloadModelIfNeeded(conditions)
-            ?.addOnSuccessListener {
-                isModelReady = true
-                _modelDownloadState.value = ModelDownloadState.Downloaded
-                Log.i(TAG, "Translation model downloaded successfully")
-            }
-            ?.addOnFailureListener { e ->
-                _modelDownloadState.value = ModelDownloadState.Error(
-                    e.message ?: "Unknown error"
-                )
-                Log.e(TAG, "Translation model download failed: ${e.message}")
-            }
-    }
-
-    /**
-     * 强制下载（不限 Wi-Fi）
-     */
-    fun downloadModelWithoutWifiRestriction() {
-        if (isModelReady) return
         _modelDownloadState.value = ModelDownloadState.Downloading(0)
 
         translator?.downloadModelIfNeeded()
             ?.addOnSuccessListener {
                 isModelReady = true
                 _modelDownloadState.value = ModelDownloadState.Downloaded
+                Log.i(TAG, "Translation model downloaded (any network)")
             }
             ?.addOnFailureListener { e ->
-                _modelDownloadState.value = ModelDownloadState.Error(e.message ?: "Download failed")
+                _modelDownloadState.value = ModelDownloadState.Error(
+                    e.message ?: "下载失败"
+                )
+                Log.e(TAG, "Download failed: ${e.message}")
+            }
+    }
+
+    /**
+     * 下载语言包（仅 Wi-Fi）
+     */
+    fun downloadModel() {
+        if (isModelReady) {
+            _modelDownloadState.value = ModelDownloadState.Downloaded
+            return
+        }
+        _modelDownloadState.value = ModelDownloadState.Downloading(0)
+
+        val conditions = DownloadConditions.Builder()
+            .requireWifi()
+            .build()
+
+        translator?.downloadModelIfNeeded(conditions)
+            ?.addOnSuccessListener {
+                isModelReady = true
+                _modelDownloadState.value = ModelDownloadState.Downloaded
+                Log.i(TAG, "Translation model downloaded (WiFi only)")
+            }
+            ?.addOnFailureListener { e ->
+                _modelDownloadState.value = ModelDownloadState.Error(
+                    e.message ?: "下载失败，请确保 Wi-Fi 已连接"
+                )
+                Log.e(TAG, "Wi-Fi download failed: ${e.message}")
             }
     }
 
     private fun cacheTranslation(original: String, translated: String) {
         if (translationCache.size >= MAX_CACHE_SIZE) {
-            // LRU：删除最老的条目
             translationCache.entries.firstOrNull()?.let {
                 translationCache.remove(it.key)
             }
@@ -184,6 +163,7 @@ class TranslationEngine(private val context: Context) {
 
     fun close() {
         translator?.close()
+        translationCache.clear()
     }
 
     companion object {

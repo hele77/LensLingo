@@ -1,7 +1,6 @@
 package com.lenslingo.app.camera
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.util.Log
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -19,6 +18,11 @@ import java.util.concurrent.Executors
 /**
  * 相机管理器
  * 基于 CameraX，封装相机预览和图像分析流
+ *
+ * Bug 修复（黑屏问题）：
+ * - shutdown() 会关闭 executor，再次调用 startCamera() 前需重建 executor
+ * - startCamera() 幂等：先 unbindAll，再重新绑定
+ * - pauseAnalysis / resumeAnalysis 不影响 executor 状态
  */
 class CameraManager(private val context: Context) {
 
@@ -28,12 +32,13 @@ class CameraManager(private val context: Context) {
     private var cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     private var onFrameAnalyzed: ((ImageProxy) -> Unit)? = null
+    private var lastLifecycleOwner: LifecycleOwner? = null
+    private var lastPreviewView: PreviewView? = null
+    private var isShutdown = false
 
     /**
      * 启动相机预览和分析
-     * @param lifecycleOwner Activity 或 Fragment 的生命周期持有者
-     * @param previewView 预览 View
-     * @param onFrame 每帧图像回调（用于 OCR 分析）
+     * 支持重复调用（onResume 时重新启动）
      */
     fun startCamera(
         lifecycleOwner: LifecycleOwner,
@@ -41,6 +46,15 @@ class CameraManager(private val context: Context) {
         onFrame: (ImageProxy) -> Unit
     ) {
         this.onFrameAnalyzed = onFrame
+        this.lastLifecycleOwner = lifecycleOwner
+        this.lastPreviewView = previewView
+
+        // 若 executor 已被 shutdown，重建它
+        if (isShutdown || cameraExecutor.isShutdown) {
+            cameraExecutor = Executors.newSingleThreadExecutor()
+            isShutdown = false
+            Log.i(TAG, "Executor recreated")
+        }
 
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
@@ -59,15 +73,12 @@ class CameraManager(private val context: Context) {
     ) {
         val provider = cameraProvider ?: return
 
-        // 优先使用后置相机
         val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
 
-        // 预览 UseCase
         val preview = Preview.Builder()
             .build()
             .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 
-        // 图像分析 UseCase（帧率受限，减少 CPU 开销）
         imageAnalyzer = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
@@ -79,6 +90,7 @@ class CameraManager(private val context: Context) {
             }
 
         try {
+            // 先解绑所有，再重新绑定（支持 onResume 重启）
             provider.unbindAll()
             camera = provider.bindToLifecycle(
                 lifecycleOwner,
@@ -107,28 +119,44 @@ class CameraManager(private val context: Context) {
     }
 
     /**
-     * 停止相机分析（暂停模式下仍保持预览，但停止 OCR）
+     * 停止帧分析（暂停模式：保持预览，停止 OCR）
+     * 注意：不关闭 executor
      */
     fun pauseAnalysis() {
         imageAnalyzer?.clearAnalyzer()
+        Log.d(TAG, "Analysis paused")
     }
 
     /**
-     * 恢复相机分析
+     * 恢复帧分析
      */
     fun resumeAnalysis() {
+        if (cameraExecutor.isShutdown) {
+            cameraExecutor = Executors.newSingleThreadExecutor()
+        }
         imageAnalyzer?.setAnalyzer(cameraExecutor) { imageProxy ->
             onFrameAnalyzed?.invoke(imageProxy)
         }
+        Log.d(TAG, "Analysis resumed")
     }
 
     /**
-     * 释放相机资源（App 切换到后台时调用）
+     * 完全释放相机资源
+     * 调用后若需重用，需重新调用 startCamera()
      */
     fun shutdown() {
-        cameraProvider?.unbindAll()
-        cameraExecutor.shutdown()
-        Log.i(TAG, "Camera resources released")
+        try {
+            cameraProvider?.unbindAll()
+            if (!cameraExecutor.isShutdown) {
+                cameraExecutor.shutdown()
+            }
+            camera = null
+            imageAnalyzer = null
+            isShutdown = true
+            Log.i(TAG, "Camera resources released")
+        } catch (e: Exception) {
+            Log.w(TAG, "Shutdown error: ${e.message}")
+        }
     }
 
     companion object {

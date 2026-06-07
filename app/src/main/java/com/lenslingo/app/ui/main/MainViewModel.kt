@@ -10,11 +10,11 @@ import com.lenslingo.app.data.NetworkMode
 import com.lenslingo.app.data.TextBlock
 import com.lenslingo.app.data.TranslationResult
 import com.lenslingo.app.ocr.OcrEngine
+import com.lenslingo.app.ocr.OcrResult
 import com.lenslingo.app.translate.TranslationEngine
 import com.lenslingo.app.util.NetworkUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,7 +37,10 @@ class MainViewModel : ViewModel() {
         val translationResults: List<TranslationResult> = emptyList(),
         val modelDownloadState: ModelDownloadState = ModelDownloadState.NotDownloaded,
         val statusMessage: String? = null,
-        val showLowLightWarning: Boolean = false
+        val showLowLightWarning: Boolean = false,
+        // 携带图像尺寸，供 ArOverlayView 做精准坐标映射
+        val imageWidth: Int = 0,
+        val imageHeight: Int = 0
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -57,10 +60,13 @@ class MainViewModel : ViewModel() {
 
     /**
      * 初始化引擎（在 Activity 创建后调用，传入 Context）
+     * 保证幂等，避免重复初始化
      */
     fun initialize(context: Context) {
+        if (ocrEngine != null) return  // 已初始化，跳过
+
         ocrEngine = OcrEngine()
-        translationEngine = TranslationEngine(context)
+        translationEngine = TranslationEngine(context.applicationContext)
 
         // 观察翻译模型下载状态
         viewModelScope.launch {
@@ -71,9 +77,7 @@ class MainViewModel : ViewModel() {
                         _uiState.update { it.copy(statusMessage = null) }
                     }
                     is ModelDownloadState.Downloading -> {
-                        _uiState.update {
-                            it.copy(statusMessage = "正在下载离线翻译包…")
-                        }
+                        _uiState.update { it.copy(statusMessage = "正在下载离线翻译包…") }
                     }
                     is ModelDownloadState.NotDownloaded -> {
                         if (NetworkUtil.isNetworkAvailable(context)) {
@@ -81,13 +85,12 @@ class MainViewModel : ViewModel() {
                         }
                     }
                     is ModelDownloadState.Error -> {
-                        _uiState.update { it.copy(statusMessage = "语言包下载失败") }
+                        _uiState.update { it.copy(statusMessage = "语言包下载失败，点击重试") }
                     }
                 }
             }
         }
 
-        // 更新网络状态
         updateNetworkMode(context)
     }
 
@@ -104,30 +107,30 @@ class MainViewModel : ViewModel() {
         currentAnalysisJob?.cancel()
         currentAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
             try {
-                // 1. OCR 识别
-                val textBlocks = ocrEngine?.recognizeText(imageProxy) ?: emptyList()
+                // 1. OCR 识别（返回含坐标系信息的 OcrResult）
+                val ocrResult: OcrResult = ocrEngine?.recognizeText(imageProxy)
+                    ?: OcrResult(emptyList(), 0, 0, 0)
 
-                if (textBlocks.isEmpty()) {
+                if (ocrResult.blocks.isEmpty()) {
                     withContext(Dispatchers.Main) {
                         _uiState.update {
-                            it.copy(
-                                translationResults = emptyList(),
-                                statusMessage = null
-                            )
+                            it.copy(translationResults = emptyList(), statusMessage = null)
                         }
                     }
                     return@launch
                 }
 
                 // 2. 翻译（并发翻译所有文字块）
-                val translationResults = translateBlocks(textBlocks)
+                val translationResults = translateBlocks(ocrResult.blocks)
 
-                // 3. 更新 UI 状态
+                // 3. 更新 UI 状态（携带图像尺寸）
                 withContext(Dispatchers.Main) {
                     _uiState.update {
                         it.copy(
                             translationResults = translationResults,
-                            statusMessage = if (it.networkMode == NetworkMode.OFFLINE) "离线模式" else null
+                            imageWidth = ocrResult.imageWidth,
+                            imageHeight = ocrResult.imageHeight,
+                            statusMessage = buildStatusMessage(it)
                         )
                     }
                 }
@@ -139,19 +142,39 @@ class MainViewModel : ViewModel() {
         }
     }
 
+    private fun buildStatusMessage(state: UiState): String? {
+        return when {
+            state.modelDownloadState is ModelDownloadState.Downloading -> "正在下载离线翻译包…"
+            state.modelDownloadState is ModelDownloadState.NotDownloaded
+                    && state.networkMode == NetworkMode.OFFLINE -> "离线模式 · 无翻译包"
+            state.networkMode == NetworkMode.OFFLINE -> null
+            else -> null
+        }
+    }
+
     private suspend fun translateBlocks(textBlocks: List<TextBlock>): List<TranslationResult> {
         val engine = translationEngine ?: return emptyList()
 
         return textBlocks.mapNotNull { block ->
             try {
                 val translated = engine.translate(block.text)
-                if (translated != block.text || engine.isReady()) {
+                // 仅在有实际翻译结果时保留（过滤掉返回原文的情况）
+                if (translated.isNotBlank() && translated != block.text) {
                     TranslationResult(
                         originalBlock = block,
                         translatedText = translated,
                         isOffline = engine.isReady()
                     )
-                } else null
+                } else if (engine.isReady()) {
+                    // 模型已就绪但翻译结果与原文相同（可能本身就是中文或混合文本）
+                    TranslationResult(
+                        originalBlock = block,
+                        translatedText = translated,
+                        isOffline = true
+                    )
+                } else {
+                    null
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Translation failed for '${block.text}': ${e.message}")
                 null
@@ -186,6 +209,10 @@ class MainViewModel : ViewModel() {
     }
 
     fun downloadModel() {
+        translationEngine?.downloadModelWithoutWifiRestriction()
+    }
+
+    fun downloadModelWifiOnly() {
         translationEngine?.downloadModel()
     }
 
