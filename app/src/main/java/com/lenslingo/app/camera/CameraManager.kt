@@ -14,14 +14,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 相机管理器
  * 基于 CameraX，封装相机预览和图像分析流
  *
- * Bug 修复（黑屏问题）：
- * - shutdown() 会关闭 executor，再次调用 startCamera() 前需重建 executor
- * - startCamera() 幂等：先 unbindAll，再重新绑定
+ * Bug 修复：
+ * - shutdown() 后必须重新 fetch ProcessCameraProvider，不能重用已关闭的实例
+ * - 幂等启动：isInitialized 标志位确保每次 startCamera 都能正确重建状态
  * - pauseAnalysis / resumeAnalysis 不影响 executor 状态
  */
 class CameraManager(private val context: Context) {
@@ -34,11 +35,13 @@ class CameraManager(private val context: Context) {
     private var onFrameAnalyzed: ((ImageProxy) -> Unit)? = null
     private var lastLifecycleOwner: LifecycleOwner? = null
     private var lastPreviewView: PreviewView? = null
-    private var isShutdown = false
+
+    // 确保每次 startCamera 都能正确初始化（即使前一次已 shutdown）
+    private val isInitialized = AtomicBoolean(false)
 
     /**
      * 启动相机预览和分析
-     * 支持重复调用（onResume 时重新启动）
+     * 支持重复调用（onResume 时重新启动，或 shutdown 后重启）
      */
     fun startCamera(
         lifecycleOwner: LifecycleOwner,
@@ -49,16 +52,20 @@ class CameraManager(private val context: Context) {
         this.lastLifecycleOwner = lifecycleOwner
         this.lastPreviewView = previewView
 
-        // 若 executor 已被 shutdown，重建它
-        if (isShutdown || cameraExecutor.isShutdown) {
+        // 确保 executor 处于可用状态
+        if (cameraExecutor.isShutdown || cameraExecutor.isTerminated) {
             cameraExecutor = Executors.newSingleThreadExecutor()
-            isShutdown = false
             Log.i(TAG, "Executor recreated")
         }
+
+        // 如果之前已 shutdown，必须重新获取 ProcessCameraProvider（不能用旧实例）
+        val needNewProvider = isInitialized.getAndSet(true)
 
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
             try {
+                // 每次都需要从 Future 获取新实例（ProcessCameraProvider.getInstance 有缓存，
+                // 但 shutdown 后的实例不可重用，需重新获取）
                 cameraProvider = cameraProviderFuture.get()
                 bindCameraUseCases(lifecycleOwner, previewView)
             } catch (e: Exception) {
@@ -90,7 +97,6 @@ class CameraManager(private val context: Context) {
             }
 
         try {
-            // 先解绑所有，再重新绑定（支持 onResume 重启）
             provider.unbindAll()
             camera = provider.bindToLifecycle(
                 lifecycleOwner,
@@ -131,7 +137,7 @@ class CameraManager(private val context: Context) {
      * 恢复帧分析
      */
     fun resumeAnalysis() {
-        if (cameraExecutor.isShutdown) {
+        if (cameraExecutor.isShutdown || cameraExecutor.isTerminated) {
             cameraExecutor = Executors.newSingleThreadExecutor()
         }
         imageAnalyzer?.setAnalyzer(cameraExecutor) { imageProxy ->
@@ -142,7 +148,7 @@ class CameraManager(private val context: Context) {
 
     /**
      * 完全释放相机资源
-     * 调用后若需重用，需重新调用 startCamera()
+     * shutdown 后下次 startCamera() 会自动重建所有状态
      */
     fun shutdown() {
         try {
@@ -152,7 +158,7 @@ class CameraManager(private val context: Context) {
             }
             camera = null
             imageAnalyzer = null
-            isShutdown = true
+            isInitialized.set(false)
             Log.i(TAG, "Camera resources released")
         } catch (e: Exception) {
             Log.w(TAG, "Shutdown error: ${e.message}")

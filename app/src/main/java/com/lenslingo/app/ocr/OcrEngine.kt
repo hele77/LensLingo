@@ -21,6 +21,11 @@ import kotlin.coroutines.resumeWithException
  * - ML Kit 返回的坐标基于 **旋转后** 的图像（即正立图像）
  * - 归一化时使用旋转后的宽高（竖屏时 width/height 已经是正立的值）
  * - 输出中附带 rotationDegrees 供 ArOverlayView 做最终坐标映射
+ *
+ * 过滤逻辑（修复后）：
+ * - 只按渲染高度过滤（boundingBox.height() < MIN_HEIGHT_PX 不翻译）
+ * - 用户需求：文字太小时不翻，拉近了字大了再翻
+ * - 不再按字符数过滤短词
  */
 class OcrEngine {
 
@@ -77,10 +82,16 @@ class OcrEngine {
                 line.elements.joinToString(" ") { it.text }
             }.trim()
 
-            // 过滤：长度 ≤ 2、纯数字、纯标点、非拉丁字符
-            if (!isWorthTranslating(fullText)) continue
+            if (fullText.isBlank()) continue
 
             val boundingBox = block.boundingBox ?: continue
+
+            // ========== 核心过滤逻辑（按渲染高度，非字符数）==========
+            // 图像内原始高度小于阈值时不翻译（太小看不清，拉近了字大了再翻）
+            // MIN_HEIGHT_PX = 24px：对 1080p 竖屏（imageHeight=1920）约占 1.25%
+            // 这意味着只有当相机对准后文字在屏幕上看起来足够大时才会翻译
+            if (boundingBox.height() < MIN_HEIGHT_PX) continue
+            // =========================================================
 
             val normalizedRect = RectF(
                 boundingBox.left / imageWidth,
@@ -98,32 +109,8 @@ class OcrEngine {
             )
         }
 
-        Log.i(TAG, "OCR detected ${results.size} translatable blocks (rotation=${0})")
+        Log.i(TAG, "OCR detected ${results.size} blocks above height threshold ($MIN_HEIGHT_PX px)")
         return results
-    }
-
-    /**
-     * 判断一段文字是否值得翻译
-     * 过滤规则：
-     * - 拉丁字母总数 ≤ 2（如"OK"、单字母等）
-     * - 纯数字或纯标点
-     * - 不含拉丁字母
-     */
-    private fun isWorthTranslating(text: String): Boolean {
-        if (text.length < 2) return false
-
-        val latinCount = text.count { it in 'A'..'Z' || it in 'a'..'z' }
-        if (latinCount <= 2) return false
-
-        // 纯数字/符号（去掉空格后全是非字母）
-        val letterOnly = text.filter { it.isLetter() }
-        if (letterOnly.isEmpty()) return false
-
-        // 只有1个单词且长度≤2（如 "OK", "Hi"）
-        val words = text.trim().split("\\s+".toRegex()).filter { it.isNotEmpty() }
-        if (words.size == 1 && words[0].length <= 2) return false
-
-        return true
     }
 
     fun close() {
@@ -131,6 +118,9 @@ class OcrEngine {
     }
 
     companion object {
+        // 最小渲染高度阈值：文字在图像中原始高度小于此值时不翻译
+        // 用户需求：拉近了字大了再翻，避免小字翻译出来看不清
+        private const val MIN_HEIGHT_PX = 24
         private const val TAG = "OcrEngine"
     }
 }
